@@ -47,16 +47,29 @@ function calcFrictionLoss(flow,dn,length,rho){const D=dn.idLo/1000;if(D<=0)retur
 function calcPump(flow,staticHead,pipeLength,dnResult,rho){const ff=calcFrictionLoss(flow,dnResult,pipeLength,rho);const Htotal=staticHead+ff.totalLoss;const Q=flow/3600;const Pshaft=rho*9.81*Q*Htotal/(0.65*1000);return{...ff,Htotal,eta:0.65,Pshaft,Pmotor:Pshaft/0.9,Psafety:Pshaft/0.9*1.15,Q}}
 
 // ═══════════════════ VERCEL HANDLER ═══════════════════
-export default function handler(req, res){
+export default async function handler(req, res){
   // CORS
   res.setHeader('Access-Control-Allow-Origin','*');
   res.setHeader('Access-Control-Allow-Methods','POST,GET,OPTIONS');
   res.setHeader('Access-Control-Allow-Headers','Content-Type');
-  if(req.method==='OPTIONS')return res.status(204).end();
+  if(req.method==='OPTIONS'){res.statusCode=204;res.end();return}
 
+  // Health check
+  if(req.method==='GET'){
+    res.statusCode=200;
+    res.setHeader('Content-Type','application/json');
+    res.end(JSON.stringify({ok:true,status:'healthy',time:new Date().toISOString()}));
+    return;
+  }
+
+  // Calculate
   if(req.method==='POST'){
     try{
-      const p=req.body;
+      // Parse body - handle both pre-parsed and raw cases
+      let p=req.body;
+      if(!p||typeof p==='string'){
+        p=JSON.parse(typeof req.body==='string'?req.body:await readBody(req));
+      }
       const m=p.media||p.m;
       const tank=selTank(m,p.conc||0,p.temp||25,p.concHN||0);
       const pipe=selPipe(m,p.conc||0,p.temp||25,p.concHN||0);
@@ -69,10 +82,18 @@ export default function handler(req, res){
       const plate=calcPlate(p.liquidDepth||1000,p.stiffSpace||500,p.temp||25,sg);
       const rho=FLUID_RHO[m]||1000;
       const pump=calcPump(p.flow||10,p.staticHead||8,p.pipeLen||20,dnR,rho);
-      return res.status(200).json({ok:true,data:{tank,pipe,pnR,dnR,sdr,plate,pump,tankVol,cyclesPerHr,rho}});
-    }catch(e){return res.status(400).json({ok:false,error:e.message})}
+      res.statusCode=200;res.setHeader('Content-Type','application/json');
+      res.end(JSON.stringify({ok:true,data:{tank,pipe,pnR,dnR,sdr,plate,pump,tankVol,cyclesPerHr,rho}}));
+    }catch(e){
+      res.statusCode=400;res.setHeader('Content-Type','application/json');
+      res.end(JSON.stringify({ok:false,error:e.message}));
+    }
+    return;
   }
 
-  if(req.method==='GET')return res.status(200).json({status:'ok',time:new Date().toISOString()});
-  return res.status(404).json({error:'Not Found'});
+  res.statusCode=404;res.end('Not Found');
 }
+
+function readBody(req){return new Promise((resolve,reject)=>{
+  let data='';req.on('data',c=>data+=c);req.on('end',()=>resolve(data));req.on('error',reject);
+})}
